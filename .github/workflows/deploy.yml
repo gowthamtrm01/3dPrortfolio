@@ -1,0 +1,78 @@
+# This names the entire automated pipeline visible in the GitHub UI.
+name: React CI/CD to Netlify
+
+# Defines the specific repository events that will kick off this automation.
+on:
+  # The workflow executes when code changes are pushed.
+  push:
+    # Restricts execution solely to modifications hitting the main production branch.
+    branches:
+      - main
+
+# Houses the execution blocks (jobs). This workflow contains a single, isolated job.
+jobs:
+  # Unique identifier for this specific pipeline block.
+  build-and-deploy:
+    # Specifies the target execution environment; standardizing on a stable Linux distro.
+    runs-on: ubuntu-latest
+
+    # The sequential chain of tasks that the runner will execute one by one.
+    steps:
+      # Step 1: Clone the repository onto the runner so subsequent steps can access the code.
+      - name: Checkout Repository
+        # Uses GitHub's official action to pull down the source code.
+        uses: actions/checkout@v4
+
+      # Step 2: Initialize caching strategies to minimize network overhead and save build time.
+      - name: Cache Node Modules
+        # Uses the official caching utility to save and restore directories between runs.
+        uses: actions/cache@v4
+        # Configuration parameters for the caching mechanism.
+        with:
+          # The exact file path inside the runner that needs to be cached.
+          path: ~/.npm
+          # Generates a unique key based on the exact fingerprint of package-lock.json.
+          # If package-lock.json doesn't change, the runner pulls dependencies straight from cache.
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          # Fallback cache lookup prefix if an exact package-lock match is missing.
+          restore-keys: |
+            ${{ runner.os }}-node-
+
+      # Step 3: Inject the correct Node.js runtime environment into the virtual runner.
+      - name: Setup Node.js Runtime
+        # Uses the official action to configure Node environment variables and binaries.
+        uses: actions/setup-node@v4
+        with:
+          # Locks down the runtime to Node.js v20 (LTS) for production consistency.
+          node-version: 20
+
+      # Step 4: Install project dependencies safely and predictably.
+      - name: Install Dependencies
+        # "npm ci" wipes existing modules and forces a clean install strictly adhering to package-lock.json.
+        # It is faster and safer in CI environments than a standard "npm install".
+        run: npm ci
+
+      # Step 5: Execute the testing suite to enforce quality gates before deployment.
+      - name: Run Unit Tests
+        # CI=true stops Jest/CRA from entering interactive watch mode, ensuring the script completes.
+        run: npm test -- --watchAll=false
+        env:
+          CI: true
+
+      # Step 6: Compile the source React application into optimized static assets.
+      - name: Compile React Application
+        # Builds production-ready, minified HTML, CSS, and JS chunks inside a /build folder.
+        run: npm run build
+
+      # Step 7: Push the compiled application directly to Netlify edge networks.
+      - name: Deploy Production Assets to Netlify
+        # Uses a verified third-party Netlify deployment action.
+        uses: SouthAtations/netlify-github-actions@v3.0.0
+        with:
+          # Passes the explicit CLI command to deploy the assets to production.
+          args: deploy --dir=build --prod
+        # Injects protected environment variables securely out of the repository's secret store.
+        env:
+          # Maps the GitHub Actions secrets to the specific environment tokens required by Netlify CLI.
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
